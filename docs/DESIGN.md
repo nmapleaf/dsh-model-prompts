@@ -72,15 +72,17 @@ dsh-model-prompts/
   "exports": { ".": "./lib/index.js" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh": ">=0.2.2-rc.2 <0.2.3-0",
-    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.2 <0.2.3-0",
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0",
+    "@deepseek-ai/dsh": ">=0.2.2-rc.2 <0.3.1-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.2 <0.3.1-0",
+    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0"
   }
 }
 ```
 
-`@deepseek-ai/dsh-system-prompt` 与 `@deepseek-ai/dsh` 都用区间而不是精确版本：精确钉 `0.2.2-rc.2` 会让 0.2.2-rc.3 及以上的宿主把插件判为不兼容（desktop 版即因此装不上）。下界保持 `0.2.2-rc.2`——那是集成实测跑过的版本，rc.1 没有验证过；上界锁在 `<0.2.3-0`。已核对 `0.2.2-rc.5` 的 `lib/types/index.d.ts:72,275`，`PromptContext` / `context()` 签名与 rc.2 逐行一致，所以 rc.2–rc.5 共用同一区间是安全的。
+`@deepseek-ai/dsh-system-prompt` 与 `@deepseek-ai/dsh` 都用区间而不是精确版本：宿主的 `evaluatePluginCompatibility` 要求每个 `@deepseek-ai/dsh*` peer 都满足运行版本，精确钉一个版本会被判为不兼容（desktop 版曾因此装不上）。下界保持 `0.2.2-rc.2`，上界锁在 `<0.3.1-0`。
+
+已核对 `0.3.0-rc.1` 的 `dsh-system-prompt/lib/types/index.d.ts:91,334`：`PromptContext` 的五个字段与 `context()` 签名和 0.2.2-rc.2 一致；`dsh-agent` 对 `AssembleContext` 的 `agent` / `modelSelection` 增强保留（`dsh-agent/lib/types/runtime-types.d.ts:15-19`）。0.2.2-rc.5 与 0.3.0-rc.1 因此共用同一区间。`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 跟随宿主主版本（0.3.0-rc.1 分别为 `~4.2.0` / `~3.20.0`），用并列区间同时覆盖两个宿主版本。
 
 `cordis.patch.yml` 只有一行：
 
@@ -165,26 +167,27 @@ ctx.effect(() => ctx.systemPrompt.context({
 | 参数 | 值 | 依据 |
 |---|---|---|
 | `name` | `"model-prompts"` | 全局命名空间唯一；同名注册抛 `already registered`，按不变量 6 降级为 no-op |
-| `order` | `270` | `WORKING_DIRECTORY` 100 → `SUBAGENT_DELEGATION` 120 → `HARNESS_SOURCE` 200 → `WEB_SURFACE` 210 之后；排在最后 = 离生成最近，同时给别的插件留出更靠后的位置 |
+| `order` | `270` | `WORKING_DIRECTORY` 100 → `SANDBOX_POLICY` 110 → `APPROVAL_POLICY` 115 → `SUBAGENT_DELEGATION` 120 → `HARNESS_SOURCE` 200 → `WEB_SURFACE` 210 → `PLUGIN_CLIS` 220 之后；排在最后 = 离生成最近，同时给别的插件留出更靠后的位置 |
 | `text` | `(context) => string` | `context.agent`（模块增强）、`context.modelSelection`、`context.scope` |
 | `interpolate` | `false` | 不变量 4 |
 | `required` | `true` | 不变量 5 |
 
 ### 3.1 为什么不是 `section()`
 
-pi 原版写系统提示（`systemPromptOptions.sections` / `forceSystemPrompt`），因为 pi 没有动态 context 机制。DSH 有，而且两者的缓存代价差一个数量级：
+pi 原版写系统提示（`systemPromptOptions.sections` / `forceSystemPrompt`），因为 pi 没有动态 context 机制。DSH 的 context 通道每次请求重算正文、按深等去重，只在尾部追加 user 消息：
 
-| 事实 | 源码位置 |
+| 事实 | 源码位置（0.3.0-rc.1） |
 |---|---|
-| context 的 `text` 每次请求重算 | `dsh-system-prompt/lib/index.js:326-348`（`refreshContext`） |
-| 文本没变则不追加 | `dsh-agent-loop/lib/index.js:338-341`（`deepEqualJson`） |
-| 变化时追加为 user 消息，永不写 system 节点 | `dsh-agent-loop/lib/index.js:873-879` |
-| section 变化时会**重写 message 0** 并清空后续 system 节点 | `dsh-agent-loop/lib/index.js:262-287`，破坏分支在 `:275` |
-| `startsSeries` 在新回合第一步或 surface 内容代际变化时为真 | `dsh-agent-loop/lib/index.js:865`、`:1040` |
+| context 的 `text` 每次请求重算 | `dsh-system-prompt/lib/index.js:564`（`refreshContext`）、`:403`（`resolveContext`） |
+| 文本没变则不追加 | `dsh-agent-loop/lib/index.js:369`（`deepEqualJson`） |
+| 变化时追加为 user 消息 | `dsh-agent-loop/lib/index.js:873`、`:877` |
+| section 变化默认按增量 append 写入 `system/message` | `dsh-agent-loop/lib/index.js:866`、`dsh-system-prompt/lib/index.js:726-739` |
+| 仅压缩要求时才 rebuild 并替换既有 system 节点 | `dsh-system-prompt/lib/index.js:741-780` |
+| `startsSeries` 在新回合第一步或 surface 内容代际变化时为真 | `dsh-agent-loop/lib/index.js:864`、`:1038` |
 
-`startsSeries` 的两项条件——`firstAttempt && decision.startsRequestSeries`、以及 `requestSurfaceGeneration !== session.surface.contentGeneration`——在真实会话里几乎总为真（用户消息落库、工具结果落库都会改变代际）。也就是说 section 通道下**任何文本变更都要重写 message 0**，整份系统提示 + 全部历史的前缀缓存失配。context 通道则永远只在尾部追加。
+0.2.x 上 section 通道的代价是决定性的：`startsSeries` 的两项条件——`firstAttempt && decision.startsRequestSeries`、以及 `requestSurfaceGeneration !== session.surface.contentGeneration`——在真实会话里几乎总为真（用户消息落库、工具结果落库都会改变代际），任何文本变更都要重写 message 0，整份系统提示加全部历史的前缀缓存失配。0.3.0 起这个代价不再必然：section 通道改为增量 admission，普通变更追加 `system/message`，只有压缩要求时才 rebuild。
 
-结论：动态文本走 context；硬约束若确有必要，另行设计 section 通道（本版不做）。
+结论仍走 context，理由转为权威定位与职责边界：本插件的正文是每模型的行为风格指导，用户权威恰好合适（§14 R2）；section 通道会写 system 节点，并要求插件理解 `replacement` / `retirement` / `complete` 与 Session 提交状态，超出本插件职责。硬约束若确有必要，另行设计 section 通道（本版不做）。
 
 ---
 
@@ -203,7 +206,7 @@ pi 原版写系统提示（`systemPromptOptions.sections` / `forceSystemPrompt`�
 
 **R3 诊断落点。** 边界层持有 `ctx.logger`（取不到就 no-op），**按消息文本去重**并限制每实例最多 5 条 warn；另有一条 info（条目数、总字节、各层来源路径）。DSH web 是长驻进程，"每会话只报一次"会让首条错误之后的诊断永久不可见——所以去重键是消息本身，不是会话闸门。禁用 `console.*`。
 
-**R4 空正文的真实语义。** 返回 `""` 后，`renderContextSections` 会 `.filter((s) => s.text.length > 0)`（`dsh-system-prompt/lib/index.js:153-157`）把整段丢掉，不留空壳；但若因此 `sections` 为空，`RuntimeContextProjection` 会追加一条 `CLEARED` 消息（`dsh-agent-loop/lib/index.js:340`）。**这是预期行为**，不是 bug。
+**R4 空正文的真实语义。** 返回 `""` 后，`renderContextSections` 会 `.filter((s) => s.text.length > 0)`（`dsh-system-prompt/lib/index.js:370-375`）把整段丢掉，不留空壳；但若因此 `sections` 为空，`RuntimeContextProjection` 会追加一条 `CLEARED` 消息（`dsh-agent-loop/lib/index.js:366-378`）。**这是预期行为**，不是 bug。
 
 **R5 纯函数禁令清单。** `Date` / `performance.now` / `Math.random` / 依赖插入顺序的 `Map`·`Object.keys` / `localeCompare` / 读 `process.env` 动态值。违反任何一条，去重失效，每步重发。
 
@@ -389,6 +392,19 @@ const cwd = context?.agent?.session?.header?.cwd;
 
 注：headless profile 起手读不到 `~/.dsh/.credentials.yaml` 里的 key（web 由 credentials 服务注入），实测时是临时从该文件取值注入环境变量完成的。这属于 profile 凭据注入的差异，与本插件无关。
 
+### 10.2 适配记录（2026-12-13，dsh 0.3.0-rc.1）
+
+全程在 `/tmp` 里做，不碰在跑的 `web` profile：`npm install @deepseek-ai/dsh@0.3.0-rc.1` 装一份独立运行时，`DSH_HOME=/tmp/dsh030/home`。
+
+1. **兼容闸门**：直接调宿主的 `evaluatePluginCompatibility`。`0.1.2` 的旧区间被 0.3.0-rc.1 判为不满足（`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-system-prompt` 两项）；新区间 `>=0.2.2-rc.2 <0.3.1-0` 对 `0.2.2-rc.2`、`0.2.2-rc.5`、`0.3.0-rc.1` 全部通过，对 `0.4.0-rc.1` 仍拒绝。
+2. **挂载**：`dsh plugin --profile pmp-headless add <repo>` 与 `@deepseek-ai/dsh-headless@0.3.0-rc.1` 后，`--dump-config` 出现 `id: model-prompts` / `name: dsh-model-prompts`；`--help` 退出码 0、stderr 为空，说明插件加载与注册都无错。
+3. **注册与渲染**：进程内挂真实的 `SystemPrompt` 服务（`sessionProjections` 用最小桩），`apply(ctx, { globalRoot })` 注册成功；`assemble()` + `refreshContext()` 对 `deepseek-flash`、`anthropic/*`、无命中三种选择分别渲染出预期正文与空数组，同一输入两次结果深等。
+4. **降级路径**：`apply` 连续调用两次，第二次命中 `already registered` 不抛错，仍只有一条注册；`suppressRuntimeContext()` 之后 `required: true` 的正文仍在。
+5. **Config**：以 schemastery `3.20.0` 复刻 Config 形状，`{}` 解析出全部默认值，给定值按预期覆盖。
+6. **宿主义务未变**：0.3.0 的 `RuntimeContextProjection.project()` 与 0.2.2-rc.5 逐行一致（`dsh-agent-loop/lib/index.js:366-378`）。
+
+未覆盖：真实模型请求下快照落库的一轮。headless 跑一轮需要凭据，而临时 `DSH_HOME` 没有 key；该段由宿主承担，第 6 条已核对代码一致。
+
 ---
 
 ## 11. 样例维护
@@ -435,7 +451,7 @@ const cwd = context?.agent?.session?.header?.cwd;
 | R2 | authority 降级：从系统提示降为 user 尾消息 | 接受。每模型文本属行为风格指导而非安全约束；正文用 "constraint on the current run, not a suggestion" 强措辞补偿 |
 | R3 | 宿主整份快照重发，不是只发本插件那段 | 无法规避（`RuntimeContextProjection` 以 `sections` 为单位）。缓解：正文保持短，`maxTotalBytes` 兜底 |
 | R4 | 用户正文里写了时间戳 → 每步重发 | 文档 + 样例 + §10 的日期检测测试 |
-| R5 | 宿主未来调整 `required` / 去重语义 | peerDeps 上限锁到 `<0.2.3-0`，升级前跑 §10 集成用例 |
+| R5 | 宿主未来调整 `required` / 去重语义 | peerDeps 上限锁到 `<0.3.1-0`，升级前跑 §10 集成用例 |
 | R6 | 与其它 context 插件重名 | 名字唯一；重复注册降级为 no-op 并记一条 warn |
 | R7 | 样例与用户实际配置失同步 | 定位为"文档"，README 声明以用户配置为准 |
 
