@@ -72,17 +72,19 @@ dsh-model-prompts/
   "exports": { ".": "./lib/index.js" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0",
-    "@deepseek-ai/dsh": ">=0.2.2-rc.2 <0.3.1-0",
-    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.2 <0.3.1-0",
-    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0"
+    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0 || ~4.3.0",
+    "@deepseek-ai/dsh": ">=0.2.2-rc.2 <0.4.1-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.2 <0.4.1-0",
+    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0 || ~3.21.0"
   }
 }
 ```
 
-`@deepseek-ai/dsh-system-prompt` 与 `@deepseek-ai/dsh` 都用区间而不是精确版本：宿主的 `evaluatePluginCompatibility` 要求每个 `@deepseek-ai/dsh*` peer 都满足运行版本，精确钉一个版本会被判为不兼容（desktop 版曾因此装不上）。下界保持 `0.2.2-rc.2`，上界锁在 `<0.3.1-0`。
+`@deepseek-ai/dsh-system-prompt` 与 `@deepseek-ai/dsh` 都用区间而不是精确版本：宿主的 `evaluatePluginCompatibility` 要求每个 `@deepseek-ai/dsh*` peer 都满足运行版本，精确钉一个版本会被判为不兼容（desktop 版曾因此装不上）。下界保持 `0.2.2-rc.2`，上界锁在 `<0.4.1-0`。
 
 已核对 `0.3.0-rc.1` 的 `dsh-system-prompt/lib/types/index.d.ts:91,334`：`PromptContext` 的五个字段与 `context()` 签名和 0.2.2-rc.2 一致；`dsh-agent` 对 `AssembleContext` 的 `agent` / `modelSelection` 增强保留（`dsh-agent/lib/types/runtime-types.d.ts:15-19`）。0.2.2-rc.5 与 0.3.0-rc.1 因此共用同一区间。`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 跟随宿主主版本（0.3.0-rc.1 分别为 `~4.2.0` / `~3.20.0`），用并列区间同时覆盖两个宿主版本。
+
+已核对 `0.4.0-rc.1`：`PromptContext` 与 `context()` 签名、`AssembleContext` 的 `agent` / `modelSelection` 增强、`SessionHeader` 的 `cwd` / `origin` / `agentPreset` / `delegationDepth` 字段都保持不变；`RuntimeContextProjection` 相关代码与 0.3.0-rc.5 逐行一致。0.4.0-rc.1 的 `@deepseek-ai/cordis` 为 `~4.3.0`，`@deepseek-ai/schemastery` 为 `~3.21.0`，因此 peer 区间并列覆盖 0.2.2-rc.2 到 0.4.0 的各宿主版本。
 
 `cordis.patch.yml` 只有一行：
 
@@ -405,6 +407,19 @@ const cwd = context?.agent?.session?.header?.cwd;
 
 未覆盖：真实模型请求下快照落库的一轮。headless 跑一轮需要凭据，而临时 `DSH_HOME` 没有 key；该段由宿主承担，第 6 条已核对代码一致。
 
+### 10.3 适配记录（2026-12-27，dsh 0.4.0-rc.1）
+
+全程在 `/tmp/dsh040` 做，不碰在跑的 `web` profile：`npm install @deepseek-ai/dsh@0.4.0-rc.1 --ignore-scripts` 装一份独立运行时，`DSH_HOME=/tmp/dsh040/home`。
+
+1. **发布说明与升级指南**：与插件可能相关的 0.4 表面变更集中在 Cordis（关联服务键改用 `:`、`ctx.on()` / `ctx.once()` 只接受 `EventOptions`、Fiber 新增 `signal` / `task()`）；本插件只用 `ctx.effect` 与 `ctx.systemPrompt.context`，不涉及这些键和事件。`v0.4.0-alpha.1` 至 `v0.4.0-alpha.3` 的升级项没有触及插件使用的 surface。
+2. **兼容闸门**：用 0.4.0-rc.1 的 `evaluatePluginCompatibility` 校验。0.1.3 的旧区间（`<0.3.1-0`）被 0.4.0-rc.1 拒绝（`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-system-prompt` 两项）；新 peer 区间 `>=0.2.2-rc.2 <0.4.1-0` 对 `0.2.2-rc.2`、`0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.0` 全部通过，对 `0.4.1-0` 与 `0.5.0-rc.1` 拒绝。cordis 与 schemastery 的并列区间分别覆盖宿主使用的 `~4.3.0` / `~3.21.0`。
+3. **API 核对**：0.4.0-rc.1 的 `dsh-system-prompt` 中 `PromptContext` 五个字段与 `context()` 签名和 0.3.0-rc.5 一致；`dsh-agent` 对 `AssembleContext` 的 `agent` / `modelSelection` 增强保持不变；`SessionHeader` 的 `cwd` / `origin` / `agentPreset` / `delegationDepth` 字段仍在；`dsh-agent-loop` 的 `RuntimeContextProjection` 实现与 0.3.0-rc.5 逐行一致；`@deepseek-ai/cordis@4.3.0` 的 `ctx.effect` 签名不变，`@deepseek-ai/schemastery@3.21.0` 的 `z.object().default()` 默认可解析。
+4. **挂载**：`dsh plugin --profile pmp-smoke add <repo>` 与 `@deepseek-ai/dsh-headless@0.4.0-rc.1` 后，`--dump-config` 出现 `id: model-prompts` / `name: dsh-model-prompts`；`--help` 退出码 0、stderr 为空，说明插件加载与注册都无错。
+5. **注册与渲染**：进程内挂真实的 0.4.0-rc.1 `SystemPrompt` 服务（`sessionProjections` 用最小桩），`apply(ctx, { globalRoot })` 注册成功；`assemble()` 与 `refreshContext()` 返回预期快照正文且 `interpolate: false` 保持；`suppressRuntimeContext()` 之后 `required: true` 的正文仍在；重复 `apply` 不抛错。
+6. **单元测试**：`npm test` 59 项全部通过。
+
+未覆盖：真实模型请求下快照落库的一轮（临时 `DSH_HOME` 没有凭据，与 §10.2 相同）。另外，代码经 `link:` 安装在源码目录解析不到 `@deepseek-ai/schemastery` 时 `Config` 为 undefined，这是既有的降级路径，基础配置归一化仍然生效。
+
 ---
 
 ## 11. 样例维护
@@ -451,7 +466,7 @@ const cwd = context?.agent?.session?.header?.cwd;
 | R2 | authority 降级：从系统提示降为 user 尾消息 | 接受。每模型文本属行为风格指导而非安全约束；正文用 "constraint on the current run, not a suggestion" 强措辞补偿 |
 | R3 | 宿主整份快照重发，不是只发本插件那段 | 无法规避（`RuntimeContextProjection` 以 `sections` 为单位）。缓解：正文保持短，`maxTotalBytes` 兜底 |
 | R4 | 用户正文里写了时间戳 → 每步重发 | 文档 + 样例 + §10 的日期检测测试 |
-| R5 | 宿主未来调整 `required` / 去重语义 | peerDeps 上限锁到 `<0.3.1-0`，升级前跑 §10 集成用例 |
+| R5 | 宿主未来调整 `required` / 去重语义 | peerDeps 上限锁到 `<0.4.1-0`，升级前跑 §10 集成用例 |
 | R6 | 与其它 context 插件重名 | 名字唯一；重复注册降级为 no-op 并记一条 warn |
 | R7 | 样例与用户实际配置失同步 | 定位为"文档"，README 声明以用户配置为准 |
 
